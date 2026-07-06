@@ -1,6 +1,11 @@
 {
   "weeks": [
     {
+      "iso_week": "2026-W25",
+      "curated_date": "2026-06-15",
+      "topic_count": 21
+    },
+    {
       "iso_week": "2026-W24",
       "curated_date": "2026-06-08",
       "topic_count": 21
