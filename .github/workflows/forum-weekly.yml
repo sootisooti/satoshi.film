@@ -120,14 +120,14 @@ jobs:
               'The weekly forum curation run failed, so no digest PR was opened this week.',
               '',
               `- Run: ${runUrl}`,
-              `- Triggered by: \\`${context.eventName}\\``,
+              '- Triggered by: `' + context.eventName + '`',
               '',
               'Common causes: an expired `CLAUDE_CODE_OAUTH_TOKEN` (regenerate with',
               '`claude setup-token`), bitcointalk changing its board markup, or the',
               'digest failing validation in `scripts/publish-digest.mjs`. The run log',
               'names which stage stopped. The site keeps serving the last merged',
               'digest until a run succeeds and its PR is merged.',
-            ].join('\\n');
+            ].join('\n');
 
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner,

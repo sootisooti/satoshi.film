@@ -158,5 +158,57 @@ check("allows the em dash and Thai quotes the site uses",
 check("flags Cyrillic in a curator note",
   hasError(validateDigest(digest([topic("111")], { curator_note_th: "บันทึкประจำสัปดาห์" }), candidates), "curator_note_th"));
 
+// ── 4. Embedded workflow JavaScript ─────────────────────────────────────────
+//
+// The `script:` block of an actions/github-script step is JS living inside
+// YAML, so a syntax error there is invisible to a YAML check and only shows
+// up on a runner — which is exactly how a stray `\\` shipped once, closing a
+// template literal early and killing the failure alert the one time it was
+// needed. Parse it here instead.
+
+console.log("\nEmbedded workflow scripts:");
+
+const workflow = await readFile(new URL("../.github/workflows/forum-weekly.yml", import.meta.url), "utf-8");
+
+function extractScriptBlocks(yaml) {
+  const lines = yaml.split("\n");
+  const blocks = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(\s*)script:\s*\|\s*$/);
+    if (!m) continue;
+    const keyIndent = m[1].length;
+    const body = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j];
+      if (line.trim() === "") { body.push(""); continue; }
+      const indent = line.length - line.trimStart().length;
+      if (indent <= keyIndent) break;
+      body.push(line);
+    }
+    const pad = Math.min(...body.filter((l) => l !== "").map((l) => l.length - l.trimStart().length));
+    blocks.push(body.map((l) => l.slice(pad)).join("\n"));
+  }
+  return blocks;
+}
+
+const blocks = extractScriptBlocks(workflow);
+check("found the github-script block", blocks.length === 1);
+
+for (const [i, js] of blocks.entries()) {
+  let ok = true;
+  let err = "";
+  try {
+    // github-script runs the body inside an async function with these bindings.
+    new Function("github", "context", "core", `return (async () => {${js}})();`);
+  } catch (e) {
+    ok = false;
+    err = e.message;
+  }
+  check(`script block ${i + 1} parses as JavaScript${ok ? "" : ` — ${err}`}`, ok);
+}
+
+check("no stray double-backslash escapes in the script block",
+  blocks.every((js) => !/\\\\/.test(js)));
+
 console.log(`\n── Summary: ${passed} passed, ${failed} failed ──`);
 process.exit(failed > 0 ? 1 : 0);
