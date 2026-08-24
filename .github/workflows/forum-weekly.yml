@@ -36,6 +36,26 @@ jobs:
       - name: Collect candidate threads
         run: node scripts/fetch-candidates.mjs
 
+      # Without the token, claude-code-action still installs Claude Code and
+      # only then fails on credential validation - about 25 seconds in, with a
+      # message that lists every auth method rather than naming what is wrong
+      # here. Fail in a second instead, and say what to do about it.
+      - name: Check the curation token is present
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN}" ]; then
+            echo "::error::Repository secret CLAUDE_CODE_OAUTH_TOKEN is missing or empty."
+            echo "Generate one on a machine running Claude Code:"
+            echo "    claude setup-token"
+            echo "then add it under Settings -> Secrets and variables -> Actions"
+            echo "-> New repository secret, named exactly CLAUDE_CODE_OAUTH_TOKEN."
+            echo "An organization or environment secret of the same name does not"
+            echo "reach this workflow unless it is scoped to this repository."
+            exit 1
+          fi
+          echo "Token present (${#CLAUDE_CODE_OAUTH_TOKEN} characters)."
+
       # The skill lives in .claude/skills/curate-forum/ and is checked out
       # above. It writes forum-next.json, then runs scripts/publish-digest.mjs
       # itself so it can correct its own output if validation rejects it.
