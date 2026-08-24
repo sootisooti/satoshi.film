@@ -40,7 +40,8 @@ const BOARDS = [
 
 const PAGES_PER_BOARD = 2; // board index pages to scrape, 40 threads each
 const MAX_CANDIDATES = 120;
-const COOLDOWN_SOFT_WEEKS = 4; // featured threads stay on the avoid-rerun list this long
+const COOLDOWN_HARD_WEEKS = 4; // recent weeks are excluded from the candidate pool outright
+const COOLDOWN_SOFT_WEEKS = 8; // older weeks stay on the in-prompt avoid-rerun list this long
 const MIN_POOL_AFTER_FILTER = 30; // relax the hard filter below this many candidates
 const OUT_FILE = "forum-daily.json";
 const MODEL = "claude-opus-4-8";
@@ -187,9 +188,16 @@ function dedupeByTopicId(items) {
 }
 
 /**
- * Threads featured in recent digests. Last week's ids get hard-excluded
- * from the candidate pool; older recent weeks become a soft avoid-rerun
- * list inside the prompt (Claude may bring back at most 2, with a reason).
+ * Threads featured in recent digests.
+ *
+ * Hard exclusion covers forum-daily.json plus the last COOLDOWN_HARD_WEEKS
+ * archive weeks — those ids never reach the model at all. Only the older
+ * tail (up to COOLDOWN_SOFT_WEEKS back) becomes a soft avoid-rerun list
+ * inside the prompt, where Claude may bring back at most 2 with a reason.
+ *
+ * Archive weeks used to be soft-only, and the model routinely ignored the
+ * limit: 2026-W23 and 2026-W24 shipped eight identical threads. A thread
+ * the reader saw last month is a rerun no matter how good the reason.
  */
 async function loadRecentlyFeatured() {
   const readJson = async (path) => {
@@ -213,13 +221,23 @@ async function loadRecentlyFeatured() {
 
   const soft = new Map(); // topic_id -> { title, weeks }
   const manifest = await readJson(resolve(archiveDir, "index.json"));
-  const recentWeeks = (manifest?.weeks || [])
+  const archiveWeeks = (manifest?.weeks || [])
     .map((w) => w.iso_week)
     .sort()
-    .reverse()
-    .slice(0, COOLDOWN_SOFT_WEEKS - 1);
+    .reverse();
+  const hardWeeks = archiveWeeks.slice(0, COOLDOWN_HARD_WEEKS);
+  const softWeeks = archiveWeeks.slice(COOLDOWN_HARD_WEEKS, COOLDOWN_SOFT_WEEKS);
 
-  for (const wk of recentWeeks) {
+  for (const wk of hardWeeks) {
+    const data = await readJson(resolve(archiveDir, `${wk}.json`));
+    for (const t of data?.topics || []) {
+      const id = String(t.bitcointalk_topic_id || "");
+      if (id) hardIds.add(id);
+    }
+  }
+  log(`Cooldown: ${hardIds.size} topics hard-excluded (forum-daily + [${hardWeeks.join(", ")}])`);
+
+  for (const wk of softWeeks) {
     const data = await readJson(resolve(archiveDir, `${wk}.json`));
     for (const t of data?.topics || []) {
       const id = String(t.bitcointalk_topic_id || "");
@@ -229,7 +247,7 @@ async function loadRecentlyFeatured() {
       soft.set(id, entry);
     }
   }
-  log(`Cooldown: ${soft.size} topics from [${recentWeeks.join(", ")}] on the soft avoid-list`);
+  log(`Cooldown: ${soft.size} topics from [${softWeeks.join(", ")}] on the soft avoid-list`);
 
   return { hardIds, soft };
 }
@@ -265,12 +283,12 @@ AVOID:
 - Threads in languages other than English (unless specifically Thai)
 
 RECENTLY FEATURED — anti-rerun rules:
-Threads featured LAST week have already been removed from your candidate
-list. The threads below appeared in earlier recent digests; the reader has
-seen them. Default to NOT selecting them again. You may bring back AT MOST
-2 of them, and only when the thread has a genuinely new development since
-it was featured — and when you do, the take must acknowledge that the
-story has moved.
+Every thread featured in the last month has already been removed from your
+candidate list, so anything you can see is fair game. The threads below are
+older than that; the reader has still seen them. Default to NOT selecting
+them again. You may bring back AT MOST 2 of them, and only when the thread
+has a genuinely new development since it was featured — and when you do,
+the take must acknowledge that the story has moved.
 
 ${softLines || "(none this run)"}
 
