@@ -70,7 +70,11 @@ Rules:    CLAUDE.md (authoritative source of truth)
 
 ### Weekly Forum Curation
 - **Schedule:** Every Monday 09:00 Bangkok time (02:00 UTC)
-- **Action:** Scrape bitcointalk.org boards (1, 6, 73, 75) → Claude API curates 21 threads → writes `forum-daily.json` + archive snapshot → opens a PR for owner review
+- **Action:** Scrape bitcointalk.org boards (1, 6, 73, 75) → Claude Code curates 21 threads via the `/curate-forum` skill → validate → writes `forum-daily.json` + archive snapshot → opens a PR for owner review
+- **Auth:** `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription, made with `claude setup-token`) — no Anthropic API key
+- **Stages:** `scripts/fetch-candidates.mjs` → `/curate-forum` → `scripts/publish-digest.mjs`
+- **Validation:** a digest is rejected unless every thread exists in the scraped pool, none is inside its rerun cooldown, there are no duplicates, and Thai fields hold no look-alike glyphs
+- **Run it by hand:** `/curate-forum` in Claude Code (locally — bitcointalk is unreachable from Claude Code on the web)
 - **Archive:** Each week's snapshot saved as `/forum-archive/YYYY-W##.json`
 - **Manifest:** `/forum-archive/index.json` listing available weeks
 
@@ -86,7 +90,7 @@ All pages include a visible error overlay that surfaces JavaScript errors at the
 - **CSS** inside `<style>` tags
 - **Fonts:** Google Fonts CDN (only external dependency)
 - **Hosting:** GitHub Pages (free, serves static files)
-- **API:** Anthropic Claude API (for Verify modal + weekly curation)
+- **Weekly curation:** Claude Code GitHub Action, authenticated with a Claude subscription token
 
 ---
 

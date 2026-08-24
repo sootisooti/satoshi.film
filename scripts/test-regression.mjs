@@ -1,115 +1,162 @@
 /**
- * Regression test for curate-forum.js prompt rules and extractJson.
- * Does NOT call the Claude API — validates prompt content and JSON extraction logic.
+ * Regression tests for the forum curation pipeline.
+ *
+ * Two halves:
+ *   1. static checks that the editorial rules survive edits to the skill and
+ *      the scraper — these caught real regressions (Cyrillic glyphs in Thai
+ *      text, "migration" rendered as ย้ายถิ่น, reruns across weeks)
+ *   2. unit tests of the digest validator, which is what actually stops a
+ *      bad digest from being published
+ *
+ * Calls no model and touches no real content.
  */
 
 import { readFile } from "node:fs/promises";
+import { validateDigest, foreignGlyphs } from "./lib/validate-digest.mjs";
 
-const src = await readFile(new URL("./curate-forum.js", import.meta.url), "utf-8");
-
-// ── 1. Static checks on the source ──────────────────────────────────────────
-
-const checks = [
-  ["Model is claude-opus-4-8",          /claude-opus-4-8/.test(src)],
-  ["Adaptive thinking enabled",          /thinking:\s*\{\s*type:\s*"adaptive"\s*\}/.test(src)],
-  ["RECENTLY FEATURED anti-rerun rules", /RECENTLY FEATURED/.test(src)],
-  ["Freshness criterion in prompt",      /Freshness: prefer threads/.test(src)],
-  ["Hard cooldown filter (hardIds)",     /hardIds/.test(src)],
-  ["Soft cooldown window const",         /COOLDOWN_SOFT_WEEKS/.test(src)],
-  ["Two pages scraped per board",        /PAGES_PER_BOARD = 2/.test(src)],
-  ["Filter safety valve present",        /MIN_POOL_AFTER_FILTER/.test(src)],
-  ["extractJson function present",       /function extractJson/.test(src)],
-  ["Raw response debug log present",     /\[DEBUG\] Raw response/.test(src)],
-  ["System prompt field present",        /system:.*JSON-only API endpoint/.test(src)],
-  ["KEEP IN ENGLISH list present",       /KEEP IN ENGLISH/.test(src)],
-  ["TRANSLATE TO THAI list present",     /TRANSLATE TO THAI naturally/.test(src)],
-  ["TRANSLATION CRAFT section present",  /TRANSLATION CRAFT/.test(src)],
-  ["Adverb-fronting BAD example",        /ทีละน้อย Bitcoin/.test(src)],
-  ["Adverb-fronting GOOD example",       /เงื้อมมือรัฐ/.test(src)],
-  ["summary_th 'บทความนี้' opener ban",   /บทความนี้/.test(src)],
-  ["UTF-8 Cyrillic warning present",     /Cyrillic/.test(src)],
-  ["'private key' in keep-list",         /private key/.test(src)],
-  ["'post-quantum' in keep-list",        /post-quantum/.test(src)],
-  ["'quantum hard fork' in keep-list",   /quantum hard fork/.test(src)],
-  ["'semantics' in keep-list",           /semantics/.test(src)],
-  ["migration anti-pattern noted",       /ย้ายถิ่น/.test(src)],
-  ["Prompt ends: Raw JSON only",         /Raw JSON only/.test(src)],
-];
+const skill = await readFile(new URL("../.claude/skills/curate-forum/SKILL.md", import.meta.url), "utf-8");
+const fetcher = await readFile(new URL("./fetch-candidates.mjs", import.meta.url), "utf-8");
+const util = await readFile(new URL("./lib/forum-util.mjs", import.meta.url), "utf-8");
 
 let passed = 0;
 let failed = 0;
-for (const [label, result] of checks) {
-  const mark = result ? "✅" : "❌";
-  console.log(`${mark} ${label}`);
-  result ? passed++ : failed++;
-}
+const check = (label, ok) => {
+  console.log(`${ok ? "✅" : "❌"} ${label}`);
+  ok ? passed++ : failed++;
+};
 
-// ── 2. extractJson edge-case tests ──────────────────────────────────────────
+// ── 1. Editorial rules live in the skill ────────────────────────────────────
 
-// Inline the function for isolated testing
-function extractJson(responseText) {
-  const fenceMatch = responseText.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch) return fenceMatch[1].trim();
-  const cleaned = responseText
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```\s*$/i, "")
-    .trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start !== -1 && end > start) return cleaned.slice(start, end + 1);
-  return cleaned;
-}
+console.log("Curation skill — editorial rules:");
+[
+  ["TRANSLATION CRAFT section present",  /TRANSLATION CRAFT/.test(skill)],
+  ["Adverb-fronting BAD example",        /ทีละน้อย Bitcoin/.test(skill)],
+  ["Adverb-fronting GOOD example",       /เงื้อมมือรัฐ/.test(skill)],
+  ["summary_th 'บทความนี้' opener ban",   /บทความนี้/.test(skill)],
+  ["UTF-8 Cyrillic warning present",     /Cyrillic/.test(skill)],
+  ["KEEP IN ENGLISH list present",       /KEEP IN ENGLISH/.test(skill)],
+  ["TRANSLATE TO THAI list present",     /TRANSLATE TO THAI naturally/.test(skill)],
+  ["'private key' in keep-list",         /KEEP IN ENGLISH[\s\S]{0,400}private key/.test(skill)],
+  ["'post-quantum' in keep-list",        /KEEP IN ENGLISH[\s\S]{0,400}post-quantum/.test(skill)],
+  ["'quantum hard fork' in keep-list",   /KEEP IN ENGLISH[\s\S]{0,400}quantum hard fork/.test(skill)],
+  ["'semantics' in keep-list",           /KEEP IN ENGLISH[\s\S]{0,400}semantics/.test(skill)],
+  ["migration anti-pattern noted",       /ย้ายถิ่น/.test(skill)],
+  ["Freshness criterion present",        /Freshness: prefer threads/.test(skill)],
+  ["Anti-rerun rule present",            /avoid_unless_developed/.test(skill)],
+  ["Never-invent-threads rule present",  /Never invent threads/.test(skill)],
+  ["Banned maximalist slang listed",     /have fun staying poor/.test(skill)],
+  ["Anonymity restriction present",      /protagonist stays anonymous/.test(skill)],
+  ["Declares its allowed-tools",         /^allowed-tools:/m.test(skill)],
+].forEach(([l, r]) => check(l, r));
 
-const VALID = '{"ok":true}';
-const jsonTests = [
-  ["bare JSON",                          VALID,                      VALID],
-  ["```json fence```",                   "```json\n" + VALID + "\n```", VALID],
-  ["``` fence```",                       "```\n" + VALID + "\n```",  VALID],
-  ["leading preamble + fence",           "Sure!\n```json\n" + VALID + "\n```", VALID],
-  ["trailing fence only",                VALID + "\n```",            VALID],
-  ["leading fence only",                 "```json\n" + VALID,        VALID],
-  ["preamble + bare JSON (brace scan)", "Here is the JSON:\n" + VALID, VALID],
-];
+// ── 2. Scraper contract ─────────────────────────────────────────────────────
 
-console.log("\nextractJson edge cases:");
-for (const [label, input, expected] of jsonTests) {
-  const got = extractJson(input);
-  const ok = got === expected;
-  const mark = ok ? "✅" : "❌";
-  console.log(`${mark} ${label}`);
-  if (!ok) {
-    console.log(`   expected: ${expected}`);
-    console.log(`   got:      ${got}`);
-    failed++;
-  } else {
-    passed++;
-  }
-}
+console.log("\nCandidate scraper:");
+[
+  ["Two pages scraped per board",        /PAGES_PER_BOARD = 2/.test(fetcher)],
+  ["Filter safety valve present",        /MIN_POOL_AFTER_FILTER/.test(fetcher)],
+  ["Scrapes HTML, not RSS",              /bitcointalk disabled the RSS endpoint/.test(fetcher)],
+  ["All four boards covered",            [1, 6, 73, 75].every((id) => new RegExp(`id:\\s*${id},`).test(fetcher))],
+  ["Emits forbidden ids for the validator", /forbidden_topic_ids/.test(fetcher)],
+  ["Needs no API credentials",           !/ANTHROPIC_API_KEY/.test(fetcher)],
+  ["Hard cooldown window const",         /COOLDOWN_HARD_WEEKS/.test(util)],
+  ["Soft cooldown window const",         /COOLDOWN_SOFT_WEEKS/.test(util)],
+  ["Hard cooldown covers archive weeks", /hardWeeks[\s\S]{0,400}hardIds\.add/.test(util)],
+].forEach(([l, r]) => check(l, r));
 
-// ── 3. Prompt translation-rule coverage ─────────────────────────────────────
+// ── 3. Validator unit tests ─────────────────────────────────────────────────
 
-console.log("\nTranslation-rule regression coverage:");
-const regressionCases = [
-  ["'semantics' stays English",
-    /KEEP IN ENGLISH[\s\S]{0,300}semantics/.test(src)],
-  ["'private key' stays English",
-    /KEEP IN ENGLISH[\s\S]{0,300}private key/.test(src)],
-  ["'post-quantum' stays English",
-    /KEEP IN ENGLISH[\s\S]{0,300}post-quantum/.test(src)],
-  ["'quantum hard fork' stays English",
-    /KEEP IN ENGLISH[\s\S]{0,300}quantum hard fork/.test(src)],
-  ["'migration' → NOT 'ย้ายถิ่น' rule present",
-    /ย้ายถิ่น/.test(src)],
-  ["Cyrillic ban in Thai fields",
-    /Cyrillic/.test(src)],
-];
+const candidate = (id, extra = {}) => ({
+  topic_id: id,
+  title: `Thread ${id}`,
+  url: `https://bitcointalk.org/index.php?topic=${id}.0`,
+  board: "Bitcoin Discussion",
+  author: "someone",
+  ...extra,
+});
 
-for (const [label, result] of regressionCases) {
-  const mark = result ? "✅" : "❌";
-  console.log(`${mark} ${label}`);
-  result ? passed++ : failed++;
-}
+const topic = (id, extra = {}) => ({
+  bitcointalk_topic_id: id,
+  title_en: `Thread ${id}`,
+  title_th: "หัวข้อทดสอบ",
+  author: "someone",
+  board: "Bitcoin Discussion",
+  summary_en: "A summary.",
+  summary_th: "สรุปเป็นภาษาไทย",
+  take_en: "A take.",
+  take_th: "มุมมองของหนัง",
+  source_url: `https://bitcointalk.org/index.php?topic=${id}.0`,
+  ...extra,
+});
+
+const candidates = {
+  iso_week: "2026-W35",
+  candidates: [candidate("111"), candidate("222"), candidate("333")],
+  cooldown: { forbidden_topic_ids: ["999"] },
+};
+
+const digest = (topics, extra = {}) => ({
+  iso_week: "2026-W35",
+  curator_note_th: "บันทึกประจำสัปดาห์",
+  curator_note_en: "Note of the week.",
+  topics,
+  ...extra,
+});
+
+const hasError = (errs, fragment) => errs.some((e) => e.includes(fragment));
+
+console.log("\nDigest validator:");
+
+check("accepts a clean digest",
+  validateDigest(digest([topic("111"), topic("222")]), candidates).length === 0);
+
+check("rejects an invented thread",
+  hasError(validateDigest(digest([topic("777")]), candidates), "not in forum-candidates.json"));
+
+check("rejects a thread inside its cooldown", (() => {
+  const c = { ...candidates, candidates: [...candidates.candidates, candidate("999")] };
+  return hasError(validateDigest(digest([topic("999")]), c), "inside its rerun cooldown");
+})());
+
+check("rejects a duplicate within one digest",
+  hasError(validateDigest(digest([topic("111"), topic("111")]), candidates), "duplicate topic id"));
+
+check("rejects a missing field",
+  hasError(validateDigest(digest([topic("111", { take_th: "" })]), candidates), "missing take_th"));
+
+check("rejects a source_url pointing elsewhere",
+  hasError(
+    validateDigest(digest([topic("111", { source_url: "https://bitcointalk.org/index.php?topic=222.0" })]), candidates),
+    "source_url does not point at topic 111"));
+
+check("rejects an author that does not match the candidate",
+  hasError(validateDigest(digest([topic("111", { author: "someone-else" })]), candidates), "does not match candidate"));
+
+check("rejects a mismatched iso_week",
+  hasError(validateDigest(digest([topic("111")], { iso_week: "2026-W34" }), candidates), "does not match candidates"));
+
+check("rejects more than 21 topics",
+  hasError(validateDigest(digest(Array.from({ length: 22 }, () => topic("111"))), candidates), "maximum is 21"));
+
+check("rejects an empty digest",
+  validateDigest(digest([]), candidates).length > 0);
+
+check("rejects a missing curator note",
+  hasError(validateDigest(digest([topic("111")], { curator_note_th: "" }), candidates), "missing curator_note_th"));
+
+// The bug fixed in e607804: Cyrillic е / о hiding inside Thai text.
+console.log("\nThai UTF-8 safety:");
+check("flags a Cyrillic look-alike in Thai text",
+  hasError(validateDigest(digest([topic("111", { take_th: "มุมมองкของหนัง" })]), candidates), "non-Thai glyphs"));
+
+check("allows Thai mixed with approved English terms",
+  foreignGlyphs("ใช้ private key ของตัวเอง").length === 0);
+
+check("allows the em dash and Thai quotes the site uses",
+  foreignGlyphs("ความจริง — รอการตรวจสอบ “เสมอ”").length === 0);
+
+check("flags Cyrillic in a curator note",
+  hasError(validateDigest(digest([topic("111")], { curator_note_th: "บันทึкประจำสัปดาห์" }), candidates), "curator_note_th"));
 
 console.log(`\n── Summary: ${passed} passed, ${failed} failed ──`);
 process.exit(failed > 0 ? 1 : 0);

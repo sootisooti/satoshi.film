@@ -1,8 +1,11 @@
 name: Forum Weekly Curation
 
 # Runs every Monday at 02:00 UTC (09:00 Bangkok time).
-# Scrapes bitcointalk HTML, runs Claude-powered curation with weekly archive, opens a PR
-# with an updated forum-daily.json for owner review.
+#
+# Three stages: scrape bitcointalk, let Claude Code curate, publish. Only the
+# middle stage needs a model, and it authenticates with a Claude subscription
+# via CLAUDE_CODE_OAUTH_TOKEN — there is no Anthropic API key in this project.
+# Generate the token with `claude setup-token` and store it as a repo secret.
 #
 # Can also be triggered manually from the Actions tab.
 
@@ -18,6 +21,7 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      id-token: write
 
     steps:
       - name: Checkout repository
@@ -28,19 +32,41 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Run curation script
-        env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: node scripts/curate-forum.js
+      # Scraping and publishing need no credentials, so they stay plain Node.
+      - name: Collect candidate threads
+        run: node scripts/fetch-candidates.mjs
 
-      - name: Extract ISO week from output
+      # The skill lives in .claude/skills/curate-forum/ and is checked out
+      # above. It writes forum-next.json, then runs scripts/publish-digest.mjs
+      # itself so it can correct its own output if validation rejects it.
+      - name: Curate the digest
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: "/curate-forum"
+          claude_args: |
+            --model claude-opus-4-8
+            --max-turns 30
+            --allowedTools "Read,Write,Bash"
+
+      # Claude publishes; this proves it actually did, rather than trusting
+      # a run that exited cleanly having written nothing.
+      - name: Verify the digest was published
         id: week
         run: |
+          if [ -f forum-next.json ] || [ -f forum-candidates.json ]; then
+            echo "::error::Intermediate files remain — publish-digest.mjs did not complete."
+            exit 1
+          fi
           ISO_WEEK=$(jq -r '.iso_week // "UNKNOWN"' forum-daily.json)
           TOPIC_COUNT=$(jq -r '.topics | length' forum-daily.json)
+          if [ "$ISO_WEEK" = "UNKNOWN" ] || [ "$TOPIC_COUNT" -lt 1 ]; then
+            echo "::error::forum-daily.json is missing its week or has no topics."
+            exit 1
+          fi
           echo "iso_week=$ISO_WEEK" >> $GITHUB_OUTPUT
           echo "topic_count=$TOPIC_COUNT" >> $GITHUB_OUTPUT
-          echo "Extracted week from JSON: $ISO_WEEK ($TOPIC_COUNT topics)"
+          echo "Published $ISO_WEEK with $TOPIC_COUNT topics"
 
       - name: Open Pull Request
         uses: peter-evans/create-pull-request@v6
@@ -53,12 +79,16 @@ jobs:
             Automated weekly update for the Forum section.
             ${{ steps.week.outputs.topic_count }} topics curated from bitcointalk.org over the past week.
 
+            `scripts/publish-digest.mjs` already checked the mechanical rules:
+            every thread exists in the scraped pool, none is inside its rerun
+            cooldown, no duplicates, and the Thai fields carry no look-alike
+            glyphs. What is left is the editorial read.
+
             ### Review checklist (mobile-friendly)
 
             - [ ] Titles translated naturally (not literal)
             - [ ] "Our Take" has editorial voice, not generic summary
             - [ ] No verbatim quoting from source posts
-            - [ ] All source URLs link to bitcointalk.org
             - [ ] Thai text uses Sarabun register (not royal, not slang)
 
             ### How to edit on mobile
@@ -76,6 +106,9 @@ jobs:
             weekly-content
             automated
 
+      # A failed run used to be silent: eight scheduled runs died in a row on
+      # an empty API credit balance and the gap went unnoticed for ten weeks.
+      # Raise one issue and keep commenting on it until the run recovers.
       - name: Report failure
         if: failure()
         uses: actions/github-script@v7
@@ -87,12 +120,14 @@ jobs:
               'The weekly forum curation run failed, so no digest PR was opened this week.',
               '',
               `- Run: ${runUrl}`,
-              `- Triggered by: \`${context.eventName}\``,
+              `- Triggered by: \\`${context.eventName}\\``,
               '',
-              'The most common cause is an exhausted `ANTHROPIC_API_KEY` credit balance;',
-              'the run log shows the exact error. The site keeps serving the last merged',
+              'Common causes: an expired `CLAUDE_CODE_OAUTH_TOKEN` (regenerate with',
+              '`claude setup-token`), bitcointalk changing its board markup, or the',
+              'digest failing validation in `scripts/publish-digest.mjs`. The run log',
+              'names which stage stopped. The site keeps serving the last merged',
               'digest until a run succeeds and its PR is merged.',
-            ].join('\n');
+            ].join('\\n');
 
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner,

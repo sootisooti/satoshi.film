@@ -86,13 +86,36 @@ inside index.html. Until then, forum lives as `<section id="forum">` in index.ht
 
 ## FORUM PIPELINE (WEEKLY CURATION)
 
+Three stages. Only the middle one needs a model.
+
+|Stage|Runs                            |Produces                        |
+|-----|--------------------------------|--------------------------------|
+|1    |`scripts/fetch-candidates.mjs`  |`forum-candidates.json`         |
+|2    |`/curate-forum` skill           |`forum-next.json`               |
+|3    |`scripts/publish-digest.mjs`    |`forum-daily.json` + archive    |
+
 - **Source:** HTML scraping from bitcointalk.org boards (1, 6, 73, 75)
 - **CRITICAL CONSTRAINT:** DO NOT USE RSS. Bitcointalk RSS is disabled.
-  Use the scraping logic in `scripts/curate-forum.js` only.
+  Use the scraping logic in `scripts/fetch-candidates.mjs` only.
 - **Schedule:** GitHub Action every Monday 09:00 Bangkok time
-- **Output:** Writes `forum-daily.json` + weekly archive snapshot (`forum-archive/`) → opens a PR for review
+- **Auth:** `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription, made with
+  `claude setup-token`). There is NO Anthropic API key in this project —
+  never reintroduce one or a script that calls the API directly.
 - **Editorial voice:** Paraphrase only. Never copy verbatim posts (copyright boundary).
-  Claude API curates 21 threads per run.
+  21 threads per run.
+- **Editorial rules live in `.claude/skills/curate-forum/SKILL.md`** — the Thai
+  translation craft rules, theme list, and content restrictions. Edit them there,
+  not in a script.
+- **Stage 3 enforces what code can enforce:** every thread must exist in the
+  scraped pool (never invent threads), none may be inside its rerun cooldown,
+  no duplicates, and Thai fields must hold no look-alike glyphs. A digest that
+  fails is rejected, not published.
+- **Cooldown:** the last 4 weeks are removed from the candidate pool outright;
+  weeks 5–8 are a soft avoid-list the curator may override twice, with a reason.
+- **Running it by hand:** `/curate-forum` in Claude Code. bitcointalk is blocked
+  from Claude Code on the web, so stage 1 only works locally or on a runner.
+- **Intermediate files** (`forum-candidates.json`, `forum-next.json`) are build
+  artifacts and gitignored. Only `forum-daily.json` and `forum-archive/` are content.
 
 -----
 
@@ -141,6 +164,9 @@ Timeline overlap (25%) + Anonymity behavior (15%)
 ## AUTOMATION (@claude)
 
 - Triggered via `.github/workflows/claude.yml` on issue/PR comments
+- Both workflows authenticate with `CLAUDE_CODE_OAUTH_TOKEN`, not an API key
+- A failed curation run opens (or comments on) a `curation-failure` issue —
+  the eight silent failures of mid-2026 cost ten weeks of digests
 - Claude Code must follow this CLAUDE.md strictly on every invocation
 - Targeted edits only — BUNDLES object, Verify modal, and easter eggs
   must be preserved on every single edit without exception
