@@ -34,6 +34,7 @@ fiat money, and Bitcoin — told through one ordinary family across four generat
 |verifier.html |Redirect|Old SEED URL — redirects to seedmining/. Keep it.  |
 |support.html  |Live   |Feature funding — Lightning tiers (SEED→GENESIS) + 2.1 BTC on-chain + investor contact.|
 |press.html    |Live   |Press kit — logline, synopsis, teaser, festival.    |
+|characters.html|Live  |AI character clips (VOICES). Fed by characters.json; videos in assets/characters/. Add a clip = add one JSON entry + mp4 + jpg.|
 
 **Migration trigger for forum.html:** when forum content exceeds inline capacity
 inside index.html. Until then, forum lives as `<section id="forum">` in index.html.

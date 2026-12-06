@@ -1,0 +1,23 @@
+{
+  "_note": "Add one object per clip, newest first. video/poster paths are relative to the site root. Keep quotes short (one line). This file feeds characters.html.",
+  "characters": [
+    {
+      "id": "toru-shinohara",
+      "name_native": "篠原 透",
+      "name_th": "ชิโนฮาระ โทรุ",
+      "name_en": "Toru Shinohara",
+      "age": 35,
+      "role_th": "นักวิทยาการเข้ารหัส",
+      "role_en": "Cryptographer",
+      "origin_th": "โตเกียว, ญี่ปุ่น",
+      "origin_en": "Tokyo, Japan",
+      "language": "日本語",
+      "quote_th": "ไม่จำเป็นต้องให้ใครมาเชื่อ สิ่งที่พิสูจน์ได้ คือตัวเราเอง",
+      "quote_en": "You don't need anyone to believe in you. The one who proves it is yourself.",
+      "tags": ["proof of work", "don't trust, verify"],
+      "video": "assets/characters/toru-shinohara.mp4",
+      "poster": "assets/characters/toru-shinohara.jpg",
+      "added": "2026-12-06"
+    }
+  ]
+}
