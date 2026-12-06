@@ -152,6 +152,12 @@ footer { padding: 60px 40px 40px; border-top: 1px solid rgba(255,255,255,0.06); 
   .pk-logline { font-size: 17px; }
   .pk-festival { padding: 24px 20px; }
 }
+
+/* Touch devices: hide the custom cursor and give back the normal one */
+@media (hover: none), (pointer: coarse) {
+  .cursor-dot, .cursor-ring, #cursorDot, #cursorRing { display: none !important; }
+  html, body, a, button, input, textarea, select, label, [onclick] { cursor: auto !important; }
+}
 </style>
 </head>
 <body class="lang-en">
