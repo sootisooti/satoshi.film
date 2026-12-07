@@ -113,6 +113,7 @@ nav { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; display: grid; 
 .player-info { max-width: 320px; display: flex; flex-direction: column; gap: 10px; }
 .player-file { font-family: 'Space Mono', monospace; font-size: 9px; letter-spacing: 2px; color: #00FF41; }
 .player-native { font-size: 30px; letter-spacing: 3px; color: #F7F3E8; }
+.char-native.is-th, .player-native.is-th { font-family: 'Noto Serif Thai', serif; letter-spacing: 0; }
 .player-close { position: fixed; top: 20px; right: 20px; width: 44px; height: 44px; font-size: 28px; color: #666660; background: none; border: none; cursor: none; transition: color 0.2s; font-family: 'Space Mono', monospace; z-index: 2; }
 .player-close:hover { color: #F7931A; }
 
@@ -405,7 +406,7 @@ function renderCharacters() {
       '<button class="char-media" onclick="openPlayer(' + i + ')" aria-label="Play ' + charEsc(c.name_en) + '">' +
         '<img src="' + charEsc(c.poster) + '" alt="' + charEsc(c.name_en) + ' — ' + charEsc(c.role_en) + '" loading="lazy">' +
         '<span class="char-play">▶</span>' +
-        '<span class="char-native">' + charEsc(c.name_native || '') + '</span>' +
+        '<span class="char-native' + (c.native_lang === 'th' ? ' is-th' : '') + '">' + charEsc(c.name_native || '') + '</span>' +
       '</button>' +
       '<div class="char-body">' +
         '<div class="char-name th-only"><span class="char-name-th">' + charEsc(c.name_th) + '</span> · ' + charEsc(c.age) + '</div>' +
@@ -444,7 +445,7 @@ function openPlayer(i) {
   v.poster = c.poster || '';
   document.getElementById('playerInfo').innerHTML =
     '<div class="player-file">FILE ' + charFileNo(i, total) + ' · ' + charEsc(c.language || '') + '</div>' +
-    '<div class="player-native">' + charEsc(c.name_native || '') + '</div>' +
+    '<div class="player-native' + (c.native_lang === 'th' ? ' is-th' : '') + '">' + charEsc(c.name_native || '') + '</div>' +
     '<div class="char-name th-only"><span class="char-name-th">' + charEsc(c.name_th) + '</span> · ' + charEsc(c.age) + '</div>' +
     '<div class="char-name en-only">' + charEsc((c.name_en || '').toUpperCase()) + ' · ' + charEsc(c.age) + '</div>' +
     '<div class="char-role th-only">' + charEsc(c.role_th) + ' · ' + charEsc(c.origin_th) + '</div>' +
